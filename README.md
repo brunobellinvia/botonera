@@ -42,7 +42,9 @@ En **Presets → Compartir con código**, **Compartir esta botonera** la sube co
 
 Quien la recibe abre la Botonera, va a **Presets**, escribe el código y toca **Recibir botonera**. Le bajan la grilla y los sonidos, y queda guardada en su dispositivo para siempre. En la computadora alcanza con abrir el link. En el iPad conviene el código: los links de WhatsApp se abren en Safari, que guarda aparte de la app instalada en la pantalla de inicio.
 
-- Los códigos duran 30 días. Lo recibido no vence.
+- **Actualizar:** si cambiás una botonera que ya compartiste, en Presets aparece su código y el botón **Actualizar lo compartido**. El código sigue siendo el mismo y se suben solo los sonidos nuevos: el servidor compara la lista con lo que ya tiene. Quienes la recibieron ven un punto en **Presets** y el botón **Actualizar esta botonera**, que baja solo lo nuevo. Mientras se sube una actualización, los demás siguen recibiendo la versión anterior completa.
+- Los códigos duran 30 días desde la última actualización. Si uno venció, al actualizar se crea uno nuevo y la app avisa. Lo recibido no vence.
+- **Guardar una copia** crea otra botonera, sin el código.
 - Límites: 15 MB por sonido y 60 MB por botonera. Si un sonido pesa más, recortalo o pasalo a MP3.
 - Si un sonido ya lo tenías, no se vuelve a bajar. Si recibís dos veces el mismo código, se abre la botonera que ya tenías.
 - Las botoneras se guardan en el KV de Cloudflare del worker (`/share`), dentro del plan gratis: cada botonera compartida usa 2 escrituras más una por sonido, de las 1000 por día que da el plan.

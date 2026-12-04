@@ -357,14 +357,19 @@ function page(title, text) {
 }
 
 /* ---------------- Compartir botoneras con un código ----------------
-   POST /share                      {preset, sounds:[{id,name,type,meta,size}]} → {code, token, expires}
-   PUT  /share/CODE/s/N             cuerpo: el archivo de sonido N (header X-Share-Token)
-   POST /share/CODE/done            cierra la subida (header X-Share-Token)
-   GET  /share/CODE                 → {preset, sounds, expires}
-   GET  /share/CODE/s/N             → el archivo de sonido N
-   Todo vive en el KV con vencimiento de 30 días. Límites: 15 MB por sonido, 60 MB y 144 sonidos por botonera.
-   Cada botonera compartida usa 2 + (cantidad de sonidos) escrituras del KV; el plan gratis permite 1000 por día. */
+   POST /share                      {preset, sounds:[{id,name,type,meta,size}]} → {code, token, expires, need}
+   POST /share/CODE/update          lo mismo, con X-Share-Token → {need, expires}: actualiza el mismo código
+   PUT  /share/CODE/s/N             cuerpo: el archivo del sonido N de la lista nueva (X-Share-Token); solo los de `need`
+   POST /share/CODE/done            publica la versión nueva (X-Share-Token)
+   GET  /share/CODE                 → {rev, preset, sounds, expires}
+   GET  /share/CODE/info            → {rev, expires, name} (para avisar que hay versión nueva, sin contar como recibida)
+   GET  /share/CODE/s/N             → el archivo del sonido N
+   Cada sonido se guarda una vez por código (clave: id + tamaño). Al actualizar, el servidor compara la lista nueva con
+   lo que ya tiene y pide solo los sonidos que faltan. Mientras se sube, los que reciben siguen viendo la versión anterior.
+   Cada actualización renueva el vencimiento a 30 días; los sonidos que ya estaban se renuevan del lado del servidor
+   cuando les quedan menos de 20 días. Límites: 15 MB por sonido, 60 MB y 144 sonidos por botonera. */
 const SHARE_TTL = 30 * 86400;
+const SHARE_REFRESH = 20 * 86400;
 const SHARE_MAX_SOUND = 15 * 1024 * 1024;
 const SHARE_MAX_TOTAL = 60 * 1024 * 1024;
 const SHARE_MAX_SOUNDS = 144;
@@ -376,36 +381,46 @@ function shareCode() {
   return c;
 }
 function hex(n) { const r = new Uint8Array(n); crypto.getRandomValues(r); return Array.from(r, b => b.toString(16).padStart(2, "0")).join(""); }
+function nowSec() { return Math.floor(Date.now() / 1000); }
+
+/* Valida el pedido de compartir; devuelve {preset, sounds} o {error: Response} */
+async function readBoard(req, cors) {
+  const len = +(req.headers.get("Content-Length") || 0);
+  if (len > 2 * 1024 * 1024) return { error: json({ error: "too_big", detail: "preset" }, 413, cors) };
+  let body; try { body = await req.json(); } catch (e) { return { error: json({ error: "bad_json" }, 400, cors) }; }
+  const p = body && body.preset, list = Array.isArray(body && body.sounds) ? body.sounds : null;
+  if (!p || !Array.isArray(p.cells) || !list) return { error: json({ error: "bad_request" }, 400, cors) };
+  if (!(p.rows >= 1 && p.rows <= 12 && p.cols >= 1 && p.cols <= 12)) return { error: json({ error: "bad_grid" }, 400, cors) };
+  if (list.length > SHARE_MAX_SOUNDS) return { error: json({ error: "too_many_sounds", max: SHARE_MAX_SOUNDS }, 413, cors) };
+  let total = 0;
+  const sounds = list.map(x => ({ id: String(x.id || "").slice(0, 80), name: String(x.name || "").slice(0, 200),
+    type: String(x.type || "").slice(0, 60), meta: x.meta && typeof x.meta === "object" ? x.meta : null, size: +x.size || 0 }));
+  for (const x of sounds) {
+    if (!x.id || x.size <= 0) return { error: json({ error: "bad_sound" }, 400, cors) };
+    if (x.size > SHARE_MAX_SOUND) return { error: json({ error: "sound_too_big", name: x.name, max: SHARE_MAX_SOUND }, 413, cors) };
+    total += x.size;
+  }
+  if (total > SHARE_MAX_TOTAL) return { error: json({ error: "board_too_big", max: SHARE_MAX_TOTAL }, 413, cors) };
+  return { preset: p, sounds };
+}
+function soundKey(code, x) { return "bsf:" + code + ":" + x.id.replace(/[^\w-]/g, "_") + ":" + x.size; }
 
 async function share(url, req, env, cors, later) {
   later = later || (() => {});
   if (!env.FS_KV) return json({ error: "share_not_configured" }, 503, cors);
-  const KV = env.FS_KV, parts = url.pathname.split("/").filter(Boolean);   // ["share", CODE, "s", N]
+  const KV = env.FS_KV, parts = url.pathname.split("/").filter(Boolean);   // ["share", CODE, ...]
 
   if (parts.length === 1 && req.method === "POST") {
-    const len = +(req.headers.get("Content-Length") || 0);
-    if (len > 2 * 1024 * 1024) return json({ error: "too_big", detail: "preset" }, 413, cors);
-    let body; try { body = await req.json(); } catch (e) { return json({ error: "bad_json" }, 400, cors); }
-    const p = body && body.preset, list = Array.isArray(body && body.sounds) ? body.sounds : null;
-    if (!p || !Array.isArray(p.cells) || !list) return json({ error: "bad_request" }, 400, cors);
-    if (!(p.rows >= 1 && p.rows <= 12 && p.cols >= 1 && p.cols <= 12)) return json({ error: "bad_grid" }, 400, cors);
-    if (list.length > SHARE_MAX_SOUNDS) return json({ error: "too_many_sounds", max: SHARE_MAX_SOUNDS }, 413, cors);
-    let total = 0;
-    const sounds = list.map(x => ({ id: String(x.id || "").slice(0, 80), name: String(x.name || "").slice(0, 200),
-      type: String(x.type || "").slice(0, 60), meta: x.meta && typeof x.meta === "object" ? x.meta : null, size: +x.size || 0 }));
-    for (const x of sounds) {
-      if (!x.id || x.size <= 0) return json({ error: "bad_sound" }, 400, cors);
-      if (x.size > SHARE_MAX_SOUND) return json({ error: "sound_too_big", name: x.name, max: SHARE_MAX_SOUND }, 413, cors);
-      total += x.size;
-    }
-    if (total > SHARE_MAX_TOTAL) return json({ error: "board_too_big", max: SHARE_MAX_TOTAL }, 413, cors);
+    const b = await readBoard(req, cors); if (b.error) return b.error;
     let code = "";
     for (let k = 0; k < 5 && !code; k++) { const c = shareCode(); if (!(await KV.get("bs:" + c))) code = c; }
     if (!code) return json({ error: "no_code" }, 503, cors);
-    const expires = Math.floor(Date.now() / 1000) + SHARE_TTL;
-    const rec = { preset: p, sounds, token: hex(16), ready: false, created: Date.now(), expires };
+    const expires = nowSec() + SHARE_TTL;
+    b.sounds.forEach(x => { x.key = soundKey(code, x); });
+    const rec = { v: 2, rev: 0, ready: false, token: hex(16), created: Date.now(), expires,
+      pending: { preset: b.preset, sounds: b.sounds, need: b.sounds.map((x, i) => i), refresh: [], expires } };
     await KV.put("bs:" + code, JSON.stringify(rec), { expiration: expires });
-    return json({ code, token: rec.token, expires }, 200, cors);
+    return json({ code, token: rec.token, expires, need: rec.pending.need }, 200, cors);
   }
 
   const code = (parts[1] || "").toUpperCase();
@@ -413,37 +428,66 @@ async function share(url, req, env, cors, later) {
   const raw = await KV.get("bs:" + code);
   if (!raw) return json({ error: "not_found" }, 404, cors);
   const rec = JSON.parse(raw);
+  const owner = req.headers.get("X-Share-Token") === rec.token;
 
   if (parts.length === 2 && req.method === "GET") {
     if (!rec.ready) return json({ error: "not_ready" }, 409, cors);
     later(bump(env, { recibidas: 1 }));
-    return json({ code, preset: rec.preset, sounds: rec.sounds, expires: rec.expires }, 200, cors);
+    return json({ code, rev: rec.rev || 1, preset: rec.preset, expires: rec.expires,
+      sounds: rec.sounds.map(x => ({ id: x.id, name: x.name, type: x.type, meta: x.meta, size: x.size })) }, 200, cors);
+  }
+  if (parts.length === 3 && parts[2] === "info" && req.method === "GET") {
+    if (!rec.ready) return json({ error: "not_ready" }, 409, cors);
+    return json({ code, rev: rec.rev || 1, expires: rec.expires, name: rec.preset && rec.preset.name || "" }, 200, cors);
+  }
+  if (parts.length === 3 && parts[2] === "update" && req.method === "POST") {
+    if (!owner) return json({ error: "forbidden" }, 403, cors);
+    if (rec.v !== 2) return json({ error: "legacy" }, 409, cors);   // códigos de la primera versión: se comparte con uno nuevo
+    const b = await readBoard(req, cors); if (b.error) return b.error;
+    const expires = nowSec() + SHARE_TTL, have = {};
+    let cursor;
+    do { const r = await KV.list({ prefix: "bsf:" + code + ":", cursor }); r.keys.forEach(k => { have[k.name] = k.expiration || 0; }); cursor = r.list_complete ? null : r.cursor; } while (cursor);
+    const need = [], refresh = [];
+    b.sounds.forEach((x, i) => {
+      x.key = soundKey(code, x);
+      if (!(x.key in have)) need.push(i);
+      else if (have[x.key] && have[x.key] < expires - SHARE_REFRESH && refresh.indexOf(x.key) < 0) refresh.push(x.key);
+    });
+    rec.pending = { preset: b.preset, sounds: b.sounds, need, refresh, expires };
+    await KV.put("bs:" + code, JSON.stringify(rec), { expiration: Math.max(rec.expires, expires) });
+    return json({ code, need, expires }, 200, cors);
   }
   if (parts.length === 4 && parts[2] === "s") {
-    const n = parseInt(parts[3], 10), info = rec.sounds[n];
-    if (!info) return json({ error: "not_found" }, 404, cors);
-    const key = "bss:" + code + ":" + n;
+    const n = parseInt(parts[3], 10);
     if (req.method === "GET") {
-      const buf = await KV.get(key, "arrayBuffer");
+      const info = rec.ready && rec.sounds[n];
+      if (!info) return json({ error: "not_found" }, 404, cors);
+      const buf = await KV.get(rec.v === 2 ? info.key : "bss:" + code + ":" + n, "arrayBuffer");
       if (!buf) return json({ error: "not_found" }, 404, cors);
       const h = new Headers(cors); h.set("Content-Type", info.type || "application/octet-stream"); h.set("Cache-Control", "private, max-age=86400");
       return new Response(buf, { status: 200, headers: h });
     }
     if (req.method === "PUT") {
-      if (req.headers.get("X-Share-Token") !== rec.token || rec.ready) return json({ error: "forbidden" }, 403, cors);
+      const pd = rec.pending, info = pd && pd.sounds[n];
+      if (!owner || !info) return json({ error: "forbidden" }, 403, cors);
       const buf = await req.arrayBuffer();
       if (buf.byteLength !== info.size || buf.byteLength > SHARE_MAX_SOUND) return json({ error: "bad_size" }, 400, cors);
-      await KV.put(key, buf, { expiration: rec.expires });
+      await KV.put(info.key, buf, { expiration: pd.expires });
       return json({ ok: true }, 200, cors);
     }
   }
   if (parts.length === 3 && parts[2] === "done" && req.method === "POST") {
-    if (req.headers.get("X-Share-Token") !== rec.token) return json({ error: "forbidden" }, 403, cors);
-    rec.ready = true;
+    const pd = rec.pending;
+    if (!owner || !pd) return json({ error: "forbidden" }, 403, cors);
+    const first = !rec.ready, refresh = pd.refresh || [], up = pd.need.map(i => pd.sounds[i]);
+    rec.preset = pd.preset; rec.sounds = pd.sounds; rec.expires = pd.expires; rec.rev = (rec.rev || 0) + 1;
+    rec.ready = true; rec.updated = Date.now(); delete rec.pending;
     await KV.put("bs:" + code, JSON.stringify(rec), { expiration: rec.expires });
-    later(bump(env, { compartidas: 1, sonidos: rec.sounds.length,
-      mb: Math.round(rec.sounds.reduce((a, x) => a + x.size, 0) / 1048576 * 10) / 10 }));
-    return json({ ok: true, code, expires: rec.expires }, 200, cors);
+    // renueva los sonidos viejos que vencerían antes que el código
+    later((async () => { for (const k of refresh) { try { const v = await KV.get(k, "arrayBuffer"); if (v) await KV.put(k, v, { expiration: rec.expires }); } catch (e) {} } })());
+    later(bump(env, Object.assign(first ? { compartidas: 1 } : { actualizadas: 1 }, { sonidos: up.length,
+      mb: Math.round(up.reduce((a, x) => a + x.size, 0) / 1048576 * 10) / 10 })));
+    return json({ ok: true, code, rev: rec.rev, expires: rec.expires, uploaded: up.length, total: rec.sounds.length }, 200, cors);
   }
   return json({ error: "not_found" }, 404, cors);
 }
@@ -465,7 +509,7 @@ async function stats(env) {
   do { const r = await env.FS_KV.list({ prefix: "stats:", cursor }); r.keys.forEach(k => keys.push(k.name)); cursor = r.list_complete ? null : r.cursor; } while (cursor);
   keys.sort().reverse();
   const rows = await Promise.all(keys.slice(0, 90).map(async k => [k.slice(6), JSON.parse((await env.FS_KV.get(k)) || "{}")]));
-  const tot = { compartidas: 0, recibidas: 0, sonidos: 0, mb: 0 };
+  const tot = { compartidas: 0, actualizadas: 0, recibidas: 0, sonidos: 0, mb: 0 };
   rows.forEach(([, v]) => { for (const f in tot) tot[f] += v[f] || 0; });
   const td = v => "<td>" + (v || 0) + "</td>";
   const fmtDay = d => d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4);
@@ -478,9 +522,9 @@ h1{font-size:22px;margin:0 0 4px}p{color:#8d8f94;margin:0 0 20px}
 table{border-collapse:collapse;width:100%;max-width:640px;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:8px 10px;border-bottom:1px solid #33363c}
 th:first-child,td:first-child{text-align:left}th{color:#8d8f94;font-weight:500}</style>
 <h1>Uso de la Botonera</h1><p>Botoneras compartidas y recibidas con código, por día (hora de Argentina). Últimos ${rows.length} días con actividad.</p>
-<div class="tot"><div><b>${tot.compartidas}</b>compartidas</div><div><b>${tot.recibidas}</b>recibidas</div><div><b>${tot.sonidos}</b>sonidos subidos</div><div><b>${Math.round(tot.mb * 10) / 10}</b>MB subidos</div></div>
-<table><tr><th>Día</th><th>Compartidas</th><th>Recibidas</th><th>Sonidos</th><th>MB</th></tr>
-${rows.map(([d, v]) => "<tr><td>" + fmtDay(d) + "</td>" + td(v.compartidas) + td(v.recibidas) + td(v.sonidos) + td(v.mb) + "</tr>").join("\n") || '<tr><td colspan="5">Todavía no se compartió ninguna botonera.</td></tr>'}
+<div class="tot"><div><b>${tot.compartidas}</b>compartidas</div><div><b>${tot.actualizadas}</b>actualizadas</div><div><b>${tot.recibidas}</b>recibidas</div><div><b>${tot.sonidos}</b>sonidos subidos</div><div><b>${Math.round(tot.mb * 10) / 10}</b>MB subidos</div></div>
+<table><tr><th>Día</th><th>Compartidas</th><th>Actualizadas</th><th>Recibidas</th><th>Sonidos</th><th>MB</th></tr>
+${rows.map(([d, v]) => "<tr><td>" + fmtDay(d) + "</td>" + td(v.compartidas) + td(v.actualizadas) + td(v.recibidas) + td(v.sonidos) + td(v.mb) + "</tr>").join("\n") || '<tr><td colspan="6">Todavía no se compartió ninguna botonera.</td></tr>'}
 </table></html>`;
   return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }

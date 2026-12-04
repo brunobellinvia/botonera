@@ -309,7 +309,7 @@ body{margin:0}
 .app{padding-top:calc(10px + env(safe-area-inset-top,0px));padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
 .upd{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:16px}
 #presetsBtn{position:relative}
-#presetsBtn.has-upd::after{content:"";position:absolute;top:-4px;right:-4px;width:12px;height:12px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg)}
+#presetsBtn.has-upd::after,#presetsBtn.has-share::after{content:"";position:absolute;top:-4px;right:-4px;width:12px;height:12px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg)}
 </style>
 </head>
 <body>
@@ -377,6 +377,7 @@ body{margin:0}
   </div>
   <div class="field" id="updBox" hidden><span>Actualización</span><div class="upd"><span>Hay una versión nueva de la app.</span><button class="btn primary" id="updBtn">Actualizar ahora</button></div></div>
   <div class="field"><span>Compartir con código</span>
+    <div class="row" id="shUpdRow" hidden><button class="btn primary" id="shUpd">Actualizar esta botonera</button><span class="foot" id="shUpdTxt"></span></div>
     <div class="row"><button class="btn" id="shSend">Compartir esta botonera</button></div>
     <div class="shbox" id="shBox" hidden>
       <b class="shcode" id="shCode"></b>
@@ -384,7 +385,7 @@ body{margin:0}
       <p class="foot" id="shInfo"></p>
     </div>
     <div class="row"><input class="txt" id="shIn" placeholder="CÓDIGO" maxlength="8" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go"><button class="btn" id="shGet">Recibir botonera</button></div>
-    <p class="foot" id="shMsg">Compartir sube esta botonera con sus sonidos y te da un código. Quien lo reciba lo escribe acá y toca Recibir. Los códigos duran 30 días; lo recibido queda guardado para siempre.</p>
+    <p class="foot" id="shMsg">Compartir sube esta botonera con sus sonidos y te da un código. Si después la cambiás, volvé a tocar el botón: se actualiza el mismo código y sube solo los sonidos nuevos. Quien lo reciba lo escribe acá y toca Recibir. Los códigos duran 30 días desde la última actualización; lo recibido queda guardado para siempre.</p>
   </div>
   <div class="field"><span>Guardados en este iPad</span><div class="list" id="prList"></div></div>
   <div class="field"><span>Archivo</span>
@@ -2309,7 +2310,7 @@ function prMsg(t){ var m = document.getElementById("prMsg"); m.hidden = !t; m.te
 function openPresets(){
   document.getElementById("prName").value = state.name || "";
   prMsg(autosaveFail ? "No se pudo guardar en el iPad: puede que esté sin espacio." : "Los cambios se guardan solos en esta botonera.");
-  resetExport(); renderList(); openSheet("presets");
+  resetExport(); shareShow(); checkShareUpdate(); renderList(); openSheet("presets");
 }
 document.getElementById("presetsBtn").onclick = openPresets;
 /* Cambio rápido de botonera: el nombre abre un menú desplegable (como los de iOS) con todas las botoneras.
@@ -2383,6 +2384,7 @@ document.getElementById("prName").oninput = function(e){
 function countPads(p){ var n = 0; for(var r=0;r<p.rows;r++) for(var c=0;c<p.cols;c++){ var x = p.cells[r*MAX+c]; if(x && x.sound) n++; } return n; }
 function savePreset(asNew){
   if(asNew || !state.id){ state.id = uid("p_"); if(asNew) state.name = (state.name || "Botonera") + (state.id && asNew ? " (copia)" : ""); }
+  if(asNew){ delete state.shareOwn; delete state.shareCode; delete state.shareRev; }   // la copia es otra botonera: no actualiza ni sigue el código
   if(!state.name) state.name = "Botonera";
   var rec = clone(state); rec.updated = Date.now();
   return idb.put("presets", rec).then(function(){
@@ -2397,6 +2399,7 @@ document.getElementById("prSaveNew").onclick = function(){ savePreset(true); };
 function loadPreset(p){
   state = clone(p);
   while(state.cells.length < MAX*MAX) state.cells.push(null);
+  setTimeout(checkShareUpdate, 300);   // botonera recibida: avisa si hay versión nueva
   voices = [];
   padGains.forEach(function(g){ if(g) g.gain.value = 1; });
   state.cells.forEach(function(c, i){ if(c) padGain(i).gain.value = c.gain == null ? 1 : c.gain; });
@@ -2439,7 +2442,8 @@ var exportFile = null;
 function buildExport(){
   var ids = {}; state.cells.forEach(function(c){ if(c && c.sound && c.sound.indexOf("demo:") !== 0) ids[c.sound] = 1; });
   return Promise.all(Object.keys(ids).map(function(id){ return idb.get("sounds", id); })).then(function(recs){
-    var out = {format:"botonera", version:1, preset:clone(state),
+    var exp = clone(state); delete exp.shareOwn;
+    var out = {format:"botonera", version:1, preset:exp,
       sounds: recs.filter(Boolean).map(function(r){ return {id:r.id, name:r.name, type:r.type, meta:r.meta || null, data:ab2b64(r.data)}; })};
     var name = ((state.name || "botonera").normalize ? (state.name || "botonera").normalize("NFD").replace(/[̀-ͯ]/g, "") : (state.name || "botonera"))
       .replace(/[^\w\- ]+/g, "").trim() || "botonera";
@@ -2518,32 +2522,72 @@ function shErr(e){
   if(j.error === "share_failed" || j.error === "share_not_configured") return "El servidor no pudo guardar la botonera (puede haber llegado al límite gratis del día). Probá más tarde.";
   return "No se pudo completar (" + (j.error || e.status) + ").";
 }
+function fmtDate(sec){ var d = new Date(sec*1000); return d.getDate() + "/" + (d.getMonth() + 1); }
+/* Muestra el código de la botonera abierta si ya la compartiste; el botón pasa a "Actualizar lo compartido" */
+function shareShow(){
+  var o = state.shareOwn, box = document.getElementById("shBox"), btn = document.getElementById("shSend");
+  if(o && o.code){
+    document.getElementById("shCode").textContent = o.code; box.dataset.code = o.code;
+    document.getElementById("shInfo").textContent = (o.expires ? "Vence el " + fmtDate(o.expires) + ". " : "") +
+      "Quien la reciba: Presets → escribe el código → Recibir botonera. En la computadora alcanza con abrir el link.";
+    box.hidden = false; btn.textContent = "Actualizar lo compartido";
+  } else { box.hidden = true; btn.textContent = "Compartir esta botonera"; }
+}
+/* En una botonera recibida, avisa si quien la compartió subió una versión nueva */
+function checkShareUpdate(){
+  var code = state.shareCode, row = document.getElementById("shUpdRow"), pb = document.getElementById("presetsBtn");
+  row.hidden = true; pb.classList.remove("has-share");
+  if(!code || !SHARE_RE.test(code) || navigator.onLine === false) return;
+  var st = state;
+  fetch(shareBase() + "/share/" + code + "/info").then(readJ).then(function(j){
+    if(state !== st || !(j.rev > (state.shareRev || 1))) return;
+    document.getElementById("shUpdTxt").textContent = "Hay una versión nueva de esta botonera.";
+    row.hidden = false; pb.classList.add("has-share");
+  }).catch(function(){});
+}
+document.getElementById("shUpd").onclick = function(){ receiveShare(state.shareCode); };
 document.getElementById("shSend").onclick = function(){
-  var btn = this, base = shareBase(), recs = [], ids = [];
-  btn.disabled = true; document.getElementById("shBox").hidden = true; shMsg("Preparando…");
+  var btn = this, base = shareBase(), recs = [], ids = [], own = state.shareOwn, renewed = false;
+  btn.disabled = true; shMsg("Preparando…");
   clearTimeout(saveTimer);
   var flush = dirty ? Promise.resolve(autosave()).catch(function(){}) : Promise.resolve();
   state.cells.forEach(function(c){ if(c && c.sound && c.sound.indexOf("demo:") !== 0 && ids.indexOf(c.sound) < 0) ids.push(c.sound); });
+  var body;
+  function fresh(){
+    return fetch(base + "/share", {method:"POST", headers:{"Content-Type":"application/json"}, body:body}).then(readJ)
+      .then(function(j){ return {code:j.code, token:j.token, need:j.need, first:true}; });
+  }
   flush.then(function(){ return Promise.all(ids.map(function(id){ return idb.get("sounds", id); })); }).then(function(rs){
     recs = rs.filter(function(r){ return r && r.data; });
-    var preset = clone(state); delete preset.id; delete preset.shareCode;
-    var body = {preset:preset, sounds:recs.map(function(r){ return {id:r.id, name:r.name, type:r.type, meta:r.meta || null, size:r.data.byteLength}; })};
-    return fetch(base + "/share", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}).then(readJ);
-  }).then(function(j){
-    var k = 0;
+    var preset = clone(state); delete preset.id; delete preset.shareCode; delete preset.shareOwn; delete preset.shareRev;
+    body = JSON.stringify({preset:preset, sounds:recs.map(function(r){ return {id:r.id, name:r.name, type:r.type, meta:r.meta || null, size:r.data.byteLength}; })});
+    if(!(own && own.code && own.token)) return fresh();
+    shMsg("Comparando con lo que ya compartiste…");
+    return fetch(base + "/share/" + own.code + "/update", {method:"POST", headers:{"Content-Type":"application/json", "X-Share-Token":own.token}, body:body}).then(readJ)
+      .then(function(j){ return {code:own.code, token:own.token, need:j.need, first:false}; })
+      .catch(function(e){
+        var er = e && e.j && e.j.error;
+        if(er === "not_found" || er === "legacy" || er === "forbidden"){ renewed = true; return fresh(); }   // venció o es de la primera versión: código nuevo
+        throw e;
+      });
+  }).then(function(t){
+    var k = 0, need = t.need || [];
     function next(){
-      if(k >= recs.length) return fetch(base + "/share/" + j.code + "/done", {method:"POST", headers:{"X-Share-Token":j.token}}).then(readJ).then(function(){ return j; });
-      shMsg("Subiendo sonido " + (k + 1) + " de " + recs.length + "…");
-      return fetch(base + "/share/" + j.code + "/s/" + k, {method:"PUT", headers:{"X-Share-Token":j.token}, body:recs[k].data}).then(readJ).then(function(){ k++; return next(); });
+      if(k >= need.length) return fetch(base + "/share/" + t.code + "/done", {method:"POST", headers:{"X-Share-Token":t.token}}).then(readJ)
+        .then(function(d){ d.t = t; return d; });
+      shMsg("Subiendo sonido " + (k + 1) + " de " + need.length + (need.length < recs.length ? " (los demás ya estaban)" : "") + "…");
+      var n = need[k];
+      return fetch(base + "/share/" + t.code + "/s/" + n, {method:"PUT", headers:{"X-Share-Token":t.token}, body:recs[n].data}).then(readJ).then(function(){ k++; return next(); });
     }
     return next();
-  }).then(function(j){
-    var d = new Date(j.expires*1000);
-    document.getElementById("shCode").textContent = j.code;
-    document.getElementById("shInfo").textContent = "Vence el " + d.getDate() + "/" + (d.getMonth() + 1) + ". Quien la reciba: Presets → escribe el código → Recibir botonera. En la computadora alcanza con abrir el link.";
-    document.getElementById("shBox").hidden = false;
-    document.getElementById("shBox").dataset.code = j.code;
-    shMsg("Listo: “" + (state.name || "Botonera") + "” quedó compartida.");
+  }).then(function(d){
+    var t = d.t;
+    state.shareOwn = {code:t.code, token:t.token, expires:d.expires};
+    markDirty(); shareShow();
+    var nm = "“" + (state.name || "Botonera") + "”";
+    if(t.first) shMsg((renewed ? "El código anterior había vencido, así que te di uno nuevo. " : "") + "Listo: " + nm + " quedó compartida con el código " + t.code + ".");
+    else shMsg("Actualizada: " + (d.uploaded ? "subí " + d.uploaded + (d.uploaded === 1 ? " sonido nuevo" : " sonidos nuevos") + " de " + d.total : "no había sonidos nuevos, actualicé la grilla y los ajustes") +
+      ". El código sigue siendo " + t.code + " y ahora vence el " + fmtDate(d.expires) + ". Quienes la tienen ven el aviso en Presets.");
   }).catch(function(e){ shMsg(shErr(e)); }).then(function(){ btn.disabled = false; });
 };
 document.getElementById("shCopy").onclick = function(){
@@ -2564,9 +2608,12 @@ function receiveShare(raw){
   if(!SHARE_RE.test(code)){ shMsg("El código tiene 6 caracteres, letras y números."); return Promise.resolve(); }
   btn.disabled = true; shMsg("Buscando " + code + "…");
   return idb.all("presets").then(function(ps){
-    var mine = ps.filter(function(x){ return x.shareCode === code; })[0];
-    if(mine) return loadPreset(mine).then(function(){ shMsg("Ya tenías esta botonera: “" + mine.name + "”. La abrí."); });
+    var mine = ps.filter(function(x){ return x.shareCode === code || (x.shareOwn && x.shareOwn.code === code); })[0];
+    if(mine && mine.shareOwn) return loadPreset(mine).then(function(){ shMsg("Esta botonera la compartiste vos. La abrí."); });
     return fetch(base + "/share/" + code).then(readJ).then(function(j){
+      if(mine && !(j.rev > (mine.shareRev || 1)))
+        return loadPreset(mine).then(function(){ checkShareUpdate(); shMsg("Ya tenés la última versión de “" + mine.name + "”. La abrí."); });
+      var got = 0;
       var list = j.sounds || [], k = 0;
       function next(){
         if(k >= list.length) return Promise.resolve();
@@ -2574,6 +2621,7 @@ function receiveShare(raw){
         return idb.get("sounds", x.id).then(function(have){
           if(have && have.data && have.data.byteLength === x.size){ soundNames[x.id] = have.name; return next(); }   // ya lo tenías
           shMsg("Bajando sonido " + (n + 1) + " de " + list.length + "…");
+          got++;
           return fetch(base + "/share/" + code + "/s/" + n).then(function(r){ if(!r.ok) throw {status:r.status, j:{error:"not_found"}}; return r.arrayBuffer(); })
             .then(function(ab){ soundNames[x.id] = x.name; if(x.meta) soundMeta[x.id] = x.meta;
               return idb.put("sounds", {id:x.id, name:x.name, type:x.type, meta:x.meta || null, data:ab}); }).then(next);
@@ -2581,12 +2629,15 @@ function receiveShare(raw){
       }
       return next().then(function(){
         var p = j.preset, names = {}; ps.forEach(function(x){ names[x.name] = 1; });
-        var base0 = p.name || "Botonera compartida", nm = base0, c = 1; while(names[nm]) nm = base0 + " (" + (++c) + ")";
-        p.name = nm; p.id = uid("p_"); p.shareCode = code; p.updated = Date.now();
+        if(mine){ p.name = mine.name; p.id = mine.id; }   // actualización: misma botonera, con su nombre
+        else { var base0 = p.name || "Botonera compartida", nm = base0, c = 1; while(names[nm]) nm = base0 + " (" + (++c) + ")"; p.name = nm; p.id = uid("p_"); }
+        delete p.shareOwn; p.shareCode = code; p.shareRev = j.rev || 1; p.updated = Date.now();
         while(p.cells.length < MAX*MAX) p.cells.push(null);
         return idb.put("presets", p).then(function(){ return loadPreset(p); }).then(function(){
           idb.put("meta", {id:"current", state:state, dirty:false}).catch(function(){});
-          renderList(); shMsg("Listo: “" + p.name + "” quedó guardada acá, con sus sonidos.");
+          renderList(); checkShareUpdate();
+          shMsg(mine ? "Actualizada “" + p.name + "”: " + (got ? "bajé " + got + (got === 1 ? " sonido nuevo" : " sonidos nuevos") : "no había sonidos nuevos") + "."
+                     : "Listo: “" + p.name + "” quedó guardada acá, con sus sonidos.");
         });
       });
     });
