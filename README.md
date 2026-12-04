@@ -54,6 +54,12 @@ Quien la recibe abre la Botonera, va a **Presets**, escribe el código y toca **
 
 Tocá el nombre de la botonera, arriba a la izquierda, en Tocar o en Editar. Se despliega un menú como los de iOS con todas tus botoneras en orden alfabético; la abierta tiene una tilde. Tocá otra y cambia al instante. Lo que estabas haciendo se guarda antes de cambiar, y los sonidos que ya se usaron quedan cargados, así que volver es inmediato. **Nueva botonera** crea una vacía y la abre en Editar. **Administrar botoneras** abre Presets para renombrar, borrar, exportar o importar.
 
+## Teclado
+
+En la computadora (o en un iPad con teclado) cada pad se toca con una tecla, que se ve en la esquina del pad. Por defecto siguen las filas del teclado de abajo hacia arriba: la última fila de pads es **Z X C V…**, la anterior **A S D F…**, después **Q W E R…** y la cuarta desde abajo **1 2 3 4…** (hasta 10 columnas). Se usa la posición física de la tecla, así que anda igual con teclado en español o en inglés. Mantener la tecla funciona como mantener el pad. **Esc** es Panic.
+
+Para cambiarla: **Editar** → el pad → **Tecla** → **Cambiar tecla** y apretá la nueva. Si era de otro pad, ese queda sin tecla. **Sin tecla** se la saca. La tecla elegida viaja con el pad si lo movés. Mientras escribís en un campo de texto, las teclas no disparan pads.
+
 ## Loop
 
 En el editor del pad, activá **Loop**. Funciona como el modo Toggle de un clip en Ableton: un toque arranca el sonido y lo repite sin parar; otro toque lo frena con un fundido corto. Panic también lo corta. Mientras suena, el pad tiene un borde de su color y un punto que late, y su nombre lleva ⟳.

@@ -159,6 +159,10 @@ button{touch-action:manipulation}
 .pad.hit{background:var(--c);transition:none;box-shadow:inset 0 0 0 1px var(--c)}
 .pad.hit .lbl,.pad.hit .idx{color:#121212}
 .pad .idx{position:absolute;right:10px;top:16px;font-family:var(--f-mono);font-size:11px;color:var(--muted)}
+.pad .idx.kbd{top:12px;min-width:22px;padding:2px 6px;border:1px solid var(--line);border-radius:5px;text-align:center;font-size:13px;color:var(--ink)}
+.pad.hit .idx.kbd{border-color:#121212}
+#edKeyOut{font-family:var(--f-mono);font-size:16px;min-width:3ch;padding:4px 10px;border:1px solid var(--line);border-radius:6px;text-align:center}
+#edKeySet.wait{border-color:var(--accent);color:var(--accent)}
 .pad .lbl{position:absolute;left:10px;right:10px;bottom:8px;font-weight:600;font-size:clamp(12px,2.2vmin,22px);letter-spacing:.06em;text-transform:uppercase;line-height:1.05;
   overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
 .pad .src{display:none;position:absolute;left:10px;right:10px;top:16px;font-family:var(--f-mono);font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:26px}
@@ -355,6 +359,9 @@ body{margin:0}
   <div class="field"><span>Volumen</span><div class="row"><input type="range" id="edGain" min="0" max="1000" step="1"><span class="val" id="edGainOut" style="width:8ch">0.0 dB</span></div>
     <div class="pmeter" aria-hidden="true"><div class="meter" id="padMeter"><i></i><b></b></div></div></div>
   <label class="field" id="edOutRow" hidden><span>Salida de este pad</span><select class="txt" id="edOut"></select></label>
+  <div class="field" id="edKeyRow" hidden><span>Tecla</span>
+    <div class="row"><b id="edKeyOut">—</b><button class="btn" id="edKeySet">Cambiar tecla</button><button class="btn" id="edKeyNone">Sin tecla</button></div>
+  </div>
   <label class="check"><input type="checkbox" id="edLoop"> Loop: un toque lo arranca y otro lo para</label>
   <label class="check"><input type="checkbox" id="edHold"> Si lo mantengo, corta al soltar</label>
   <label class="check"><input type="checkbox" id="edNorm"> Igualar volumen <span class="norm-val" id="edNormOut"></span></label>
@@ -1172,7 +1179,6 @@ function renderGrid(){
     var i = r*MAX+c, el = document.createElement("div");
     el.className = "pad"; el.dataset.i = i; el.tabIndex = -1;
     el.innerHTML = '<span class="idx"></span><span class="src"></span><svg class="wave" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path></path></svg><span class="lbl"></span>';
-    el.querySelector(".idx").textContent = ROWS[r] + (c+1);
     padEls[i] = el; paintPad(i); grid.appendChild(el);
   }
   document.getElementById("rOut").textContent = state.rows;
@@ -1195,7 +1201,94 @@ function paintPad(i){
   el.classList.toggle("loading", !!(has && !buffers[cell.sound]));
   el.classList.toggle("isloop", !!(has && cell.loop));
   el.classList.toggle("looping", !!loops[lk(i)]);
+  var idx = el.querySelector(".idx"), kl = showKeys() ? keyLabelFor(i) : "";
+  var r = Math.floor(i/MAX), c = i % MAX;
+  idx.textContent = kl || ROWS[r] + (c+1); idx.classList.toggle("kbd", !!kl);
 }
+
+/* ---------- teclado (computadora, o iPad con teclado) ----------
+   Por defecto, las filas del teclado de abajo hacia arriba: ZXCV… en la última fila de pads, ASDF…, QWER… y 1234… en
+   la cuarta desde abajo. Se usa la posición física de la tecla (e.code), así anda igual con teclado en español o inglés.
+   Cada pad puede tener otra tecla (cell.kb = {code, label}) o ninguna (cell.kb = ""). Esc es Panic. */
+var KB_ROWS = [
+  ["KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash"],
+  ["KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon"],
+  ["KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP"],
+  ["Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0"]];
+var KB_US = {Comma:",", Period:".", Slash:"/", Semicolon:";"}, kbLayout = null, kbSeen = false, kbAssign = false;
+try { if(navigator.keyboard && navigator.keyboard.getLayoutMap) navigator.keyboard.getLayoutMap().then(function(m){ kbLayout = m; repaintKeys(); }).catch(function(){}); } catch(e){}
+function showKeys(){ return kbSeen || (window.matchMedia && matchMedia("(pointer:fine)").matches); }
+function codeLabel(code){
+  if(kbLayout && kbLayout.get(code)) return kbLayout.get(code).toUpperCase();
+  if(/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if(/^Digit\d$/.test(code)) return code.slice(5);
+  return KB_US[code] || code;
+}
+function keyMap(){
+  var map = {}, taken = {};
+  for(var r=0;r<state.rows;r++) for(var c=0;c<state.cols;c++){
+    var i = r*MAX+c, cell = state.cells[i];
+    if(cell && cell.kb && cell.kb.code && !(cell.kb.code in map)){ map[cell.kb.code] = i; taken[i] = 1; }
+  }
+  for(var r2=0;r2<state.rows;r2++){
+    var row = KB_ROWS[state.rows - 1 - r2]; if(!row) continue;
+    for(var c2=0;c2<state.cols && c2<row.length;c2++){
+      var j = r2*MAX+c2, cl = state.cells[j];
+      if(taken[j] || (cl && cl.kb === "") || (row[c2] in map)) continue;
+      map[row[c2]] = j;
+    }
+  }
+  return map;
+}
+function keyLabelFor(i){
+  var cell = state.cells[i], m = keyMap();
+  for(var code in m) if(m[code] === i) return cell && cell.kb && cell.kb.code === code && cell.kb.label ? cell.kb.label : codeLabel(code);
+  return "";
+}
+function repaintKeys(){ padEls.forEach(function(el, i){ if(el) paintPad(i); }); if(selected >= 0) syncKeyRow(); }
+function syncKeyRow(){
+  var row = document.getElementById("edKeyRow"); row.hidden = !showKeys();
+  if(row.hidden || selected < 0) return;
+  document.getElementById("edKeyOut").textContent = keyLabelFor(selected) || "—";
+  var b = document.getElementById("edKeySet"); b.textContent = kbAssign ? "Tocá una tecla…" : "Cambiar tecla"; b.classList.toggle("wait", kbAssign);
+}
+function eventLabel(e){
+  if(e.key && e.key.length === 1 && e.key !== " ") return e.key.toUpperCase();
+  var named = {Space:"Espacio", ArrowUp:"↑", ArrowDown:"↓", ArrowLeft:"←", ArrowRight:"→", Enter:"Enter", Tab:"Tab", Backquote:"`", Minus:"-", Equal:"=", BracketLeft:"[", BracketRight:"]", Backslash:"\\", Quote:"'"};
+  if(named[e.code]) return named[e.code];
+  if(/^F\d+$/.test(e.code) || /^Numpad/.test(e.code)) return e.code.replace("Numpad", "Num ");
+  return codeLabel(e.code);
+}
+document.getElementById("edKeySet").onclick = function(){ kbAssign = !kbAssign; syncKeyRow(); this.blur(); };
+document.getElementById("edKeyNone").onclick = function(){ kbAssign = false; cellFor(selected).kb = ""; markDirty(); repaintKeys(); };
+document.addEventListener("keydown", function(e){
+  if(e.metaKey || e.ctrlKey || e.altKey || isField(e.target)) return;
+  if(!kbSeen && e.code){ kbSeen = true; repaintKeys(); }
+  if(kbAssign && selected >= 0){
+    e.preventDefault(); kbAssign = false;
+    if(e.code === "Escape"){ syncKeyRow(); return; }
+    if(e.code === "Backspace" || e.code === "Delete"){ cellFor(selected).kb = ""; markDirty(); repaintKeys(); return; }
+    var m = keyMap(), other = m[e.code], msg = "";
+    if(other != null && other !== selected){
+      var oc = state.cells[other];
+      if(oc && oc.kb && oc.kb.code === e.code) oc.kb = "";   // la tecla era de otro pad: queda sin tecla
+      var r = Math.floor(other/MAX), c = other % MAX; msg = "La tecla era del pad " + ROWS[r] + (c+1) + "; ese quedó sin tecla.";
+    }
+    cellFor(selected).kb = {code:e.code, label:eventLabel(e)}; markDirty(); repaintKeys();
+    if(msg) edMsg(msg);
+    return;
+  }
+  if(e.code === "Escape"){ e.preventDefault(); panic(); return; }
+  if(e.repeat) return;
+  var i = keyMap()[e.code]; if(i == null) return;
+  var cell = state.cells[i], el = padEls[i]; if(!el || !cell || !cell.sound) return;
+  e.preventDefault();
+  var k = "k:" + e.code; if(active[k]) return;
+  var v = trigger(i); el.classList.add("hit");
+  active[k] = {el:el, v:v, i:i, t:Date.now()};
+});
+document.addEventListener("keyup", function(e){ if(active["k:" + e.code]) onUp("k:" + e.code, false); });
+window.addEventListener("blur", function(){ for(var k in active) if(k.indexOf("k:") === 0) onUp(k, false); });
 
 /* Forma de onda resumida: 48 columnas de pico, calculadas una sola vez por sonido y dibujadas como SVG que escala con el pad */
 var waveCache = {};
@@ -1384,6 +1477,7 @@ function cellFor(i){
 }
 function edMsg(t, ok){ var m = document.getElementById("edMsg"); m.hidden = !t; m.textContent = t || ""; m.className = ok ? "msg ok" : "msg"; }
 function openEditor(i){
+  kbAssign = false;
   var prev = selected; selected = i; if(prev >= 0) paintPad(prev); paintPad(i);
   cellFor(i); edMsg("");
   var r = Math.floor(i/MAX), c = i % MAX;
@@ -1414,6 +1508,7 @@ function syncEditor(){
     ? (ngDb >= 0.05 ? "+" : ngDb <= -0.05 ? "−" : "") + Math.abs(ngDb).toFixed(1) + " dB" : "";
   document.getElementById("edHold").checked = cell.hold !== false;
   document.getElementById("edLoop").checked = !!cell.loop;
+  syncKeyRow();
   document.getElementById("edHold").disabled = !!cell.loop;
   document.getElementById("edPick").value = cell.sound || "";
   var buf = cell.sound ? buffers[cell.sound] : null;
