@@ -387,6 +387,11 @@ body{margin:0}
     <div id="miOpts" hidden>
       <label class="check"><input type="checkbox" id="miVel"> El volumen sigue la fuerza del golpe</label>
       <div class="row"><button class="btn" id="miVolSet">Volumen general: aprender fader o knob</button><button class="btn" id="miVolNone" hidden>Quitar</button></div>
+      <label class="row" id="miVolMaxRow" hidden><span class="foot">Fader arriba de todo =</span><select class="txt" id="miVolMax" style="width:auto">
+        <option value="6">+6 dB</option><option value="3">+3 dB</option><option value="0">0 dB</option><option value="-3">−3 dB</option><option value="-6">−6 dB</option><option value="-12">−12 dB</option></select></label>
+      <label class="row"><span class="foot">Banco de la controladora para esta botonera:</span><select class="txt" id="miBank" style="width:auto">
+        <option value="">Ninguno</option><option value="0">A (notas 36–51)</option><option value="1">B (52–67)</option><option value="2">C (68–83)</option><option value="3">D (84–99)</option></select></label>
+      <p class="foot" id="miBankInfo">Asigná un banco a cada botonera: al tocar un pad de otro banco en la controladora, la app cambia sola a esa botonera.</p>
     </div>
   </div>
   <div class="field"><span>Salida</span>
@@ -1321,7 +1326,7 @@ function midiMap(){
     if(cell && cell.midi && typeof cell.midi.n === "number" && !(cell.midi.n in map)){ map[cell.midi.n] = i; taken[i] = 1; }
   }
   for(var r2=0;r2<state.rows;r2++) for(var c2=0;c2<state.cols;c2++){
-    var j = r2*MAX+c2, cl = state.cells[j], n = 36 + (state.rows - 1 - r2)*state.cols + c2;
+    var j = r2*MAX+c2, cl = state.cells[j], n = 36 + 16*(state.midiBank || 0) + (state.rows - 1 - r2)*state.cols + c2;
     if(n > 127 || taken[j] || (cl && cl.midi === "") || (n in map)) continue;
     map[n] = j;
   }
@@ -1344,7 +1349,7 @@ function midiBind(){
   document.getElementById("miOn").hidden = true;
   midiStatus(ins.length ? "Conectado: " + ins.map(function(x){ return x.name; }).join(", ") + ". Tocá un pad de la controladora para probar."
                         : "No hay ninguna controladora conectada. Enchufala por USB; aparece sola. Si no aparece, cerrá otros programas que la estén usando (Ableton, FL Studio) y recargá la página.");
-  syncMidiExtras(); syncMidiRow();
+  syncMidiExtras(); syncMidiRow(); refreshBanks();
 }
 function syncMidiExtras(){
   document.getElementById("miVel").checked = !!settings.midiVel;
@@ -1352,7 +1357,30 @@ function syncMidiExtras(){
   b.textContent = midiLearn === "vol" ? "Mové un fader o un knob…" : v ? "Volumen general: CC " + v.cc + " (cambiar)" : "Volumen general: aprender fader o knob";
   b.classList.toggle("wait", midiLearn === "vol");
   document.getElementById("miVolNone").hidden = !v;
+  document.getElementById("miVolMaxRow").hidden = !v;
+  document.getElementById("miVolMax").value = String(volMaxDb());
+  document.getElementById("miBank").value = state.midiBank == null ? "" : String(state.midiBank);
+  var used = Object.keys(midiBanks).sort().map(function(k){ return "ABCD"[k] + ": " + midiBanks[k].name; });
+  document.getElementById("miBankInfo").textContent = used.length ? "Bancos asignados — " + used.join(" · ") + ". Al tocar un pad de otro banco en la controladora, la app cambia sola a esa botonera."
+    : "Asigná un banco a cada botonera: al tocar un pad de otro banco en la controladora, la app cambia sola a esa botonera.";
 }
+/* Tope del fader asignado (como el mínimo/máximo de un mapeo MIDI en Ableton): arriba de todo = este valor */
+function volMaxDb(){ var v = settings.midiVol; return v && typeof v.max === "number" ? v.max : 0; }
+/* Bancos: botonera de cada banco de la controladora. Se precargan sus sonidos para que el cambio sea inmediato */
+var midiBanks = {};
+function refreshBanks(){
+  return idb.all("presets").then(function(ps){
+    midiBanks = {};
+    ps.forEach(function(p){ if(p.midiBank != null && p.midiBank >= 0 && p.midiBank <= 3 && !midiBanks[p.midiBank]) midiBanks[p.midiBank] = {id:p.id, name:p.name}; });
+    if(midiAcc){
+      var ids = {};
+      ps.forEach(function(p){ if(p.midiBank != null) p.cells.forEach(function(c){ if(c && c.sound && !buffers[c.sound]) ids[c.sound] = 1; }); });
+      Object.keys(ids).reduce(function(pr, id){ return pr.then(function(){ return ensureSound(id).catch(function(){}); }); }, Promise.resolve());
+    }
+    syncMidiExtras();
+  }).catch(function(){});
+}
+var bankSwitching = null;
 function midiStart(quiet){
   if(!midiOK()){ if(quiet) setTimeout(function(){ if(midiOK() && !midiAcc) midiStart(true); }, 1500); return; }
   navigator.requestMIDIAccess({sysex:false}).then(function(acc){
@@ -1382,7 +1410,16 @@ function midiNoteOn(n, v){
   }
   var sheet = document.querySelector(".sheet:not([hidden])");
   if(sheet && sheet.id === "presets") midiStatus("Llegó la nota " + n + " (" + noteName(n) + "), fuerza " + v + ".");
-  var i = midiMap()[n]; if(i == null) return;
+  var i = midiMap()[n];
+  if(i == null && n >= 36 && n <= 99){
+    var bk = Math.floor((n - 36)/16), target = midiBanks[bk];
+    if(target && target.id !== state.id){
+      if(bankSwitching) return;   // ya está cambiando: se ignoran los golpes de esos milisegundos
+      bankSwitching = switchTo({id:target.id}).then(function(){ bankSwitching = null; midiNoteOn(n, v); }, function(){ bankSwitching = null; });
+      return;
+    }
+  }
+  if(i == null) return;
   var cell = state.cells[i], el = padEls[i]; if(!el || !cell || !cell.sound) return;
   var k = "m:" + n; if(active[k]) onUp(k, false);
   trigVel = settings.midiVel ? Math.pow(v/127, 2) : 1;
@@ -1391,9 +1428,9 @@ function midiNoteOn(n, v){
 }
 function midiNoteOff(n){ if(active["m:" + n]) onUp("m:" + n, false); }
 function midiCC(cc, v){
-  if(midiLearn === "vol"){ midiLearn = null; settings.midiVol = {cc:cc}; saveSettings(); syncMidiExtras(); return; }
+  if(midiLearn === "vol"){ midiLearn = null; settings.midiVol = {cc:cc, max:volMaxDb()}; saveSettings(); syncMidiExtras(); return; }
   if(settings.midiVol && settings.midiVol.cc === cc){
-    setKnob(v/127, false);
+    setKnob((v/127) * dbToPos(volMaxDb()), false);
     clearTimeout(midiVolTimer); midiVolTimer = setTimeout(function(){ settings.knob = knobPos; saveSettings(); }, 600);
   }
 }
@@ -1404,6 +1441,17 @@ midiShowRow(); setTimeout(midiShowRow, 1500);
   document.getElementById("miVel").onchange = function(e){ settings.midiVel = e.target.checked; saveSettings(); };
   document.getElementById("miVolSet").onclick = function(){ midiLearn = midiLearn === "vol" ? null : "vol"; syncMidiExtras(); };
   document.getElementById("miVolNone").onclick = function(){ settings.midiVol = null; saveSettings(); syncMidiExtras(); };
+  document.getElementById("miVolMax").onchange = function(e){ if(settings.midiVol){ settings.midiVol.max = +e.target.value; saveSettings(); } };
+  document.getElementById("miBank").onchange = function(e){
+    var b = e.target.value === "" ? null : +e.target.value;
+    var other = b != null && midiBanks[b] && midiBanks[b].id !== state.id ? midiBanks[b] : null;
+    var free = other ? idb.get("presets", other.id).then(function(op){ if(op){ delete op.midiBank; return idb.put("presets", op); } }) : Promise.resolve();
+    if(b == null) delete state.midiBank; else state.midiBank = b;
+    markDirty();
+    free.then(function(){ clearTimeout(saveTimer); return autosave(); }).then(refreshBanks).then(function(){
+      if(other) document.getElementById("miBankInfo").textContent = "El banco " + "ABCD"[b] + " era de “" + other.name + "”; ahora es de esta botonera.";
+    });
+  };
 }
 document.getElementById("edMidiSet").onclick = function(){ midiLearn = midiLearn === "pad" ? null : "pad"; syncMidiRow(); };
 document.getElementById("edMidiNone").onclick = function(){ midiLearn = null; cellFor(selected).midi = ""; markDirty(); syncMidiRow(); };
@@ -2523,7 +2571,7 @@ function prMsg(t){ var m = document.getElementById("prMsg"); m.hidden = !t; m.te
 function openPresets(){
   document.getElementById("prName").value = state.name || "";
   prMsg(autosaveFail ? "No se pudo guardar en el iPad: puede que esté sin espacio." : "Los cambios se guardan solos en esta botonera.");
-  resetExport(); shareShow(); checkShareUpdate(); midiShowRow(); renderList(); openSheet("presets");
+  resetExport(); shareShow(); checkShareUpdate(); midiShowRow(); if(midiAcc) refreshBanks(); renderList(); openSheet("presets");
 }
 document.getElementById("presetsBtn").onclick = openPresets;
 /* Cambio rápido de botonera: el nombre abre un menú desplegable (como los de iOS) con todas las botoneras.
@@ -2536,10 +2584,10 @@ function closeMenu(){
 }
 function switchTo(p){
   closeMenu();
-  if(p.id === state.id) return;
+  if(p.id === state.id) return Promise.resolve();
   clearTimeout(saveTimer);
   var flush = dirty ? Promise.resolve(autosave()).catch(function(){}) : Promise.resolve();
-  flush.then(function(){ return idb.get("presets", p.id); }).then(function(fresh){
+  return flush.then(function(){ return idb.get("presets", p.id); }).then(function(fresh){
     return loadPreset(fresh || p).then(function(){ idb.put("meta", {id:"current", state:state, dirty:false}).catch(function(){}); });
   });
 }
@@ -2582,7 +2630,7 @@ function openMenu(){
     if(!pmenu || pmenu.el !== el) return;
     ps.sort(function(a,b){ return a.name.localeCompare(b.name, "es", {numeric:true}); }).forEach(function(p){
       var n = countPads(p);
-      item(p.id === state.id ? "✓" : "", p.name, p.rows + "×" + p.cols + " · " + n + (n === 1 ? " pad" : " pads"), function(){ switchTo(p); }, "ck");
+      item(p.id === state.id ? "✓" : "", p.name, p.rows + "×" + p.cols + " · " + n + (n === 1 ? " pad" : " pads") + (p.midiBank != null ? " · Banco " + "ABCD"[p.midiBank] : ""), function(){ switchTo(p); }, "ck");
     });
     if(ps.length){ var sp = document.createElement("div"); sp.className = "sep"; el.appendChild(sp); }
     item("+", "Nueva botonera", null, newBoard);
@@ -2597,7 +2645,7 @@ document.getElementById("prName").oninput = function(e){
 function countPads(p){ var n = 0; for(var r=0;r<p.rows;r++) for(var c=0;c<p.cols;c++){ var x = p.cells[r*MAX+c]; if(x && x.sound) n++; } return n; }
 function savePreset(asNew){
   if(asNew || !state.id){ state.id = uid("p_"); if(asNew) state.name = (state.name || "Botonera") + (state.id && asNew ? " (copia)" : ""); }
-  if(asNew){ delete state.shareOwn; delete state.shareCode; delete state.shareRev; }   // la copia es otra botonera: no actualiza ni sigue el código
+  if(asNew){ delete state.shareOwn; delete state.shareCode; delete state.shareRev; delete state.midiBank; }   // la copia es otra botonera: no actualiza ni sigue el código
   if(!state.name) state.name = "Botonera";
   var rec = clone(state); rec.updated = Date.now();
   return idb.put("presets", rec).then(function(){
@@ -2655,7 +2703,7 @@ var exportFile = null;
 function buildExport(){
   var ids = {}; state.cells.forEach(function(c){ if(c && c.sound && c.sound.indexOf("demo:") !== 0) ids[c.sound] = 1; });
   return Promise.all(Object.keys(ids).map(function(id){ return idb.get("sounds", id); })).then(function(recs){
-    var exp = clone(state); delete exp.shareOwn;
+    var exp = clone(state); delete exp.shareOwn; delete exp.midiBank;
     var out = {format:"botonera", version:1, preset:exp,
       sounds: recs.filter(Boolean).map(function(r){ return {id:r.id, name:r.name, type:r.type, meta:r.meta || null, data:ab2b64(r.data)}; })};
     var name = ((state.name || "botonera").normalize ? (state.name || "botonera").normalize("NFD").replace(/[̀-ͯ]/g, "") : (state.name || "botonera"))
@@ -2772,7 +2820,7 @@ document.getElementById("shSend").onclick = function(){
   }
   flush.then(function(){ return Promise.all(ids.map(function(id){ return idb.get("sounds", id); })); }).then(function(rs){
     recs = rs.filter(function(r){ return r && r.data; });
-    var preset = clone(state); delete preset.id; delete preset.shareCode; delete preset.shareOwn; delete preset.shareRev;
+    var preset = clone(state); delete preset.id; delete preset.shareCode; delete preset.shareOwn; delete preset.shareRev; delete preset.midiBank;
     body = JSON.stringify({preset:preset, sounds:recs.map(function(r){ return {id:r.id, name:r.name, type:r.type, meta:r.meta || null, size:r.data.byteLength}; })});
     if(!(own && own.code && own.token)) return fresh();
     shMsg("Comparando con lo que ya compartiste…");

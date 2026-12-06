@@ -67,7 +67,8 @@ En Chrome, Edge u Opera de computadora, en **Presets → Controlador MIDI**, toc
 - **Por defecto** funciona como una MPC o una Akai MPD: la nota 36 (C1) es el pad de abajo a la izquierda y sube de izquierda a derecha y de abajo hacia arriba. En una grilla de 4×4 son las notas 36 a 51, el banco A de una MPD26.
 - **Otra nota:** en **Editar** → el pad → **MIDI** → **Aprender**, y tocá el pad de la controladora. Si esa nota era de otro pad, ese queda sin MIDI. **Sin MIDI** se la saca.
 - **El volumen sigue la fuerza del golpe:** opcional, apagado de entrada.
-- **Volumen general:** **aprender fader o knob** y mové el control que quieras.
+- **Volumen general:** **aprender fader o knob** y mové el control que quieras. **Fader arriba de todo =** fija el tope, como el máximo de un mapeo MIDI en Ableton: viene en 0 dB, así el fader al máximo no pasa a +6. Se puede cambiar entre +6 y −12 dB.
+- **Bancos:** en una MPD, los botones de banco cambian las notas que mandan los pads (A: 36–51, B: 52–67, C: 68–83, D: 84–99). En **Presets → Controlador MIDI → Banco de la controladora para esta botonera**, asigná un banco a cada botonera. Al tocar un pad de otro banco, la app cambia sola a esa botonera y toca el sonido. Los sonidos de las botoneras con banco se precargan al conectar la controladora, así el cambio es inmediato. Cada banco va a una sola botonera; el menú de botoneras muestra cuál tiene cada una.
 - Mantener el pad funciona igual que en la pantalla: si el pad corta al soltar, corta al soltar el pad de la controladora.
 - En Presets se muestra cada nota que llega, para comprobar qué manda la controladora.
 - En Windows, un solo programa puede usar la controladora a la vez: cerrá Ableton, FL Studio u otros antes de abrir la Botonera.
