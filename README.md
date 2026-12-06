@@ -60,6 +60,20 @@ En la computadora (o en un iPad con teclado) cada pad se toca con una tecla, que
 
 Para cambiarla: **Editar** → el pad → **Tecla** → **Cambiar tecla** y apretá la nueva. Si era de otro pad, ese queda sin tecla. **Sin tecla** se la saca. La tecla elegida viaja con el pad si lo movés. Mientras escribís en un campo de texto, las teclas no disparan pads.
 
+## Controladora MIDI
+
+En Chrome, Edge u Opera de computadora, en **Presets → Controlador MIDI**, tocá **Conectar controlador MIDI** y aceptá el permiso del navegador. Desde ahí se reconecta sola cada vez que abrís la app.
+
+- **Por defecto** funciona como una MPC o una Akai MPD: la nota 36 (C1) es el pad de abajo a la izquierda y sube de izquierda a derecha y de abajo hacia arriba. En una grilla de 4×4 son las notas 36 a 51, el banco A de una MPD26.
+- **Otra nota:** en **Editar** → el pad → **MIDI** → **Aprender**, y tocá el pad de la controladora. Si esa nota era de otro pad, ese queda sin MIDI. **Sin MIDI** se la saca.
+- **El volumen sigue la fuerza del golpe:** opcional, apagado de entrada.
+- **Volumen general:** **aprender fader o knob** y mové el control que quieras.
+- Mantener el pad funciona igual que en la pantalla: si el pad corta al soltar, corta al soltar el pad de la controladora.
+- En Presets se muestra cada nota que llega, para comprobar qué manda la controladora.
+- En Windows, un solo programa puede usar la controladora a la vez: cerrá Ableton, FL Studio u otros antes de abrir la Botonera.
+
+Safari, y por lo tanto el iPad, no tiene Web MIDI, así que esta opción no aparece ahí.
+
 ## Loop
 
 En el editor del pad, activá **Loop**. Funciona como el modo Toggle de un clip en Ableton: un toque arranca el sonido y lo repite sin parar; otro toque lo frena con un fundido corto. Panic también lo corta. Mientras suena, el pad tiene un borde de su color y un punto que late, y su nombre lleva ⟳.

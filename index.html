@@ -162,6 +162,8 @@ button{touch-action:manipulation}
 .pad .idx.kbd{top:12px;min-width:22px;padding:2px 6px;border:1px solid var(--line);border-radius:5px;text-align:center;font-size:13px;color:var(--ink)}
 .pad.hit .idx.kbd{border-color:#121212}
 #edKeyOut{font-family:var(--f-mono);font-size:16px;min-width:3ch;padding:4px 10px;border:1px solid var(--line);border-radius:6px;text-align:center}
+#edMidiOut{font-family:var(--f-mono);font-size:16px;min-width:3ch;padding:4px 10px;border:1px solid var(--line);border-radius:6px;text-align:center}
+#edMidiSet.wait,#miVolSet.wait{border-color:var(--accent);color:var(--accent)}
 #edKeySet.wait{border-color:var(--accent);color:var(--accent)}
 .pad .lbl{position:absolute;left:10px;right:10px;bottom:8px;font-weight:600;font-size:clamp(12px,2.2vmin,22px);letter-spacing:.06em;text-transform:uppercase;line-height:1.05;
   overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
@@ -362,6 +364,9 @@ body{margin:0}
   <div class="field" id="edKeyRow" hidden><span>Tecla</span>
     <div class="row"><b id="edKeyOut">—</b><button class="btn" id="edKeySet">Cambiar tecla</button><button class="btn" id="edKeyNone">Sin tecla</button></div>
   </div>
+  <div class="field" id="edMidiRow" hidden><span>MIDI</span>
+    <div class="row"><b id="edMidiOut" class="mono-chip">—</b><button class="btn" id="edMidiSet">Aprender</button><button class="btn" id="edMidiNone">Sin MIDI</button></div>
+  </div>
   <label class="check"><input type="checkbox" id="edLoop"> Loop: un toque lo arranca y otro lo para</label>
   <label class="check"><input type="checkbox" id="edHold"> Si lo mantengo, corta al soltar</label>
   <label class="check"><input type="checkbox" id="edNorm"> Igualar volumen <span class="norm-val" id="edNormOut"></span></label>
@@ -375,6 +380,14 @@ body{margin:0}
     <div class="row"><input class="txt" id="prName" maxlength="40" autocomplete="off" aria-label="Nombre del preset"></div>
     <div class="row"><button class="btn" id="prSave" hidden>Guardar</button><button class="btn" id="prSaveNew">Guardar una copia</button></div>
     <p class="msg ok" id="prMsg" hidden></p>
+  </div>
+  <div class="field" id="miRow" hidden><span>Controlador MIDI</span>
+    <div class="row"><button class="btn" id="miOn">Conectar controlador MIDI</button></div>
+    <p class="foot" id="miStatus">Usá una controladora MIDI (por ejemplo una Akai MPD) para tocar los pads. El navegador pide permiso la primera vez.</p>
+    <div id="miOpts" hidden>
+      <label class="check"><input type="checkbox" id="miVel"> El volumen sigue la fuerza del golpe</label>
+      <div class="row"><button class="btn" id="miVolSet">Volumen general: aprender fader o knob</button><button class="btn" id="miVolNone" hidden>Quitar</button></div>
+    </div>
   </div>
   <div class="field"><span>Salida</span>
     <div class="row" id="prSinkRow" hidden><select class="txt" id="prSink" aria-label="Salida de audio"></select><button class="btn" id="prSinkScan" hidden>Ver salidas</button></div>
@@ -669,6 +682,7 @@ function startLoop(i, cell, buf){
   var lb = loopBuffer(anti ? antiBuf[cell.sound] : buf, s, e, key);
   var src = C.createBufferSource(), rg = C.createGain(), g = o ? o.master : padGain(i);
   var ng = cell.norm === false || !cell.ng ? 1 : cell.ng;
+  ng *= trigVel; trigVel = 1;
   if(o) ng *= cell.gain == null ? 1 : cell.gain;
   src.buffer = lb; src.loop = true;
   var t = C.currentTime;
@@ -696,6 +710,7 @@ function trigger(i){
   /* vg lleva la envolvente del recorte y el fade out; rg es solo para cortar al soltar, así no se pisan */
   var src = C.createBufferSource(), vg = C.createGain(), rg = C.createGain();
   var ng = cell.norm === false || !cell.ng ? 1 : cell.ng;   // igualar volumen: calculado al cargar, acá solo se aplica
+  ng *= trigVel; trigVel = 1;                              // fuerza del golpe en un pad MIDI (si está activado)
   if(o) ng *= cell.gain == null ? 1 : cell.gain;           // en otra salida el volumen del pad va en la voz
   rg.gain.value = ng;
   src.buffer = monoOn && antiBuf[cell.sound] ? antiBuf[cell.sound] : buf; src.connect(vg); vg.connect(rg); rg.connect(g);
@@ -822,12 +837,12 @@ function panic(){
 
 /* Ajustes del dispositivo (aparte de los presets): volumen general y dirección del proxy de búsqueda */
 var DEFAULT_PROXY = "https://botonera-myinstants.brunebell8.workers.dev";
-var settings = {knob:null, proxy:DEFAULT_PROXY, fsSession:"", seSource:"myinstants", mono:false, sink:""};
+var settings = {knob:null, proxy:DEFAULT_PROXY, fsSession:"", seSource:"myinstants", mono:false, sink:"", midi:false, midiVel:false, midiVol:null};
 function saveSettings(){
   clearTimeout(saveSettings.t);
   saveSettings.t = setTimeout(function(){
     idb.put("meta", {id:"settings", knob:settings.knob == null ? knobPos : settings.knob, proxy:settings.proxy,
-      fsSession:settings.fsSession, seSource:settings.seSource, mono:settings.mono, sink:settings.sink}).catch(function(){});
+      fsSession:settings.fsSession, seSource:settings.seSource, mono:settings.mono, sink:settings.sink, midi:settings.midi, midiVel:settings.midiVel, midiVol:settings.midiVol}).catch(function(){});
   }, 300);
 }
 
@@ -1290,6 +1305,107 @@ document.addEventListener("keydown", function(e){
 document.addEventListener("keyup", function(e){ if(active["k:" + e.code]) onUp("k:" + e.code, false); });
 window.addEventListener("blur", function(){ for(var k in active) if(k.indexOf("k:") === 0) onUp(k, false); });
 
+/* ---------- MIDI (Chrome, Edge y Opera en computadora) ----------
+   Por defecto, como en una MPC o una Akai MPD: la nota 36 (C1) es el pad de abajo a la izquierda y sube de izquierda a
+   derecha y de abajo hacia arriba. En una grilla de 4×4 son las notas 36–51, el banco A de la MPD26. Cada pad puede
+   aprender otra nota (cell.midi = {n}) o ninguna (cell.midi = ""). El canal se ignora. Safari (iPad) no tiene Web MIDI. */
+var MIDI_OK = typeof navigator.requestMIDIAccess === "function";
+var midiAcc = null, midiLearn = null, trigVel = 1, midiVolTimer = 0;
+var NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+function noteName(n){ return NOTE_NAMES[n % 12] + (Math.floor(n/12) - 2); }
+function midiMap(){
+  var map = {}, taken = {};
+  for(var r=0;r<state.rows;r++) for(var c=0;c<state.cols;c++){
+    var i = r*MAX+c, cell = state.cells[i];
+    if(cell && cell.midi && typeof cell.midi.n === "number" && !(cell.midi.n in map)){ map[cell.midi.n] = i; taken[i] = 1; }
+  }
+  for(var r2=0;r2<state.rows;r2++) for(var c2=0;c2<state.cols;c2++){
+    var j = r2*MAX+c2, cl = state.cells[j], n = 36 + (state.rows - 1 - r2)*state.cols + c2;
+    if(n > 127 || taken[j] || (cl && cl.midi === "") || (n in map)) continue;
+    map[n] = j;
+  }
+  return map;
+}
+function midiNoteFor(i){ var m = midiMap(); for(var n in m) if(m[n] === i) return +n; return null; }
+function syncMidiRow(){
+  var row = document.getElementById("edMidiRow"); row.hidden = !midiAcc;
+  if(row.hidden || selected < 0) return;
+  var n = midiNoteFor(selected);
+  document.getElementById("edMidiOut").textContent = n == null ? "—" : "Nota " + n + " · " + noteName(n);
+  var b = document.getElementById("edMidiSet"); b.textContent = midiLearn === "pad" ? "Tocá un pad de la controladora…" : "Aprender"; b.classList.toggle("wait", midiLearn === "pad");
+}
+function midiStatus(t){ document.getElementById("miStatus").textContent = t; }
+function midiInputs(){ var a = []; if(midiAcc) midiAcc.inputs.forEach(function(inp){ a.push(inp); }); return a; }
+function midiBind(){
+  var ins = midiInputs();
+  ins.forEach(function(inp){ inp.onmidimessage = onMidi; });
+  document.getElementById("miOpts").hidden = false;
+  document.getElementById("miOn").hidden = true;
+  midiStatus(ins.length ? "Conectado: " + ins.map(function(x){ return x.name; }).join(", ") + ". Tocá un pad de la controladora para probar."
+                        : "No hay ninguna controladora conectada. Enchufala por USB; aparece sola. Si no aparece, cerrá otros programas que la estén usando (Ableton, FL Studio) y recargá la página.");
+  syncMidiExtras(); syncMidiRow();
+}
+function syncMidiExtras(){
+  document.getElementById("miVel").checked = !!settings.midiVel;
+  var v = settings.midiVol, b = document.getElementById("miVolSet");
+  b.textContent = midiLearn === "vol" ? "Mové un fader o un knob…" : v ? "Volumen general: CC " + v.cc + " (cambiar)" : "Volumen general: aprender fader o knob";
+  b.classList.toggle("wait", midiLearn === "vol");
+  document.getElementById("miVolNone").hidden = !v;
+}
+function midiStart(quiet){
+  if(!MIDI_OK) return;
+  navigator.requestMIDIAccess({sysex:false}).then(function(acc){
+    midiAcc = acc; acc.onstatechange = midiBind; midiBind();
+    if(!settings.midi){ settings.midi = true; saveSettings(); }
+  }, function(){
+    if(!quiet) midiStatus("El navegador no dio permiso para MIDI. Habilitalo desde el candado de la barra de direcciones y volvé a tocar Conectar.");
+  });
+}
+function onMidi(e){
+  var d = e.data; if(!d || d.length < 2) return;
+  var st = d[0] & 0xF0, n = d[1], v = d.length > 2 ? d[2] : 0;
+  if(st === 0x90 && v > 0) return midiNoteOn(n, v);
+  if(st === 0x80 || (st === 0x90 && v === 0)) return midiNoteOff(n);
+  if(st === 0xB0) return midiCC(n, v);
+}
+function midiNoteOn(n, v){
+  if(midiLearn === "pad" && selected >= 0){
+    midiLearn = null;
+    var m = midiMap(), other = m[n];
+    if(other != null && other !== selected){
+      var oc = state.cells[other]; if(oc && oc.midi && oc.midi.n === n) oc.midi = "";
+      var r = Math.floor(other/MAX), c = other % MAX; edMsg("La nota " + n + " era del pad " + ROWS[r] + (c+1) + "; ese quedó sin MIDI.");
+    }
+    cellFor(selected).midi = {n:n}; markDirty(); syncMidiRow();
+    return;
+  }
+  var sheet = document.querySelector(".sheet:not([hidden])");
+  if(sheet && sheet.id === "presets") midiStatus("Llegó la nota " + n + " (" + noteName(n) + "), fuerza " + v + ".");
+  var i = midiMap()[n]; if(i == null) return;
+  var cell = state.cells[i], el = padEls[i]; if(!el || !cell || !cell.sound) return;
+  var k = "m:" + n; if(active[k]) onUp(k, false);
+  trigVel = settings.midiVel ? Math.pow(v/127, 2) : 1;
+  var vo = trigger(i); trigVel = 1; el.classList.add("hit");
+  active[k] = {el:el, v:vo, i:i, t:Date.now()};
+}
+function midiNoteOff(n){ if(active["m:" + n]) onUp("m:" + n, false); }
+function midiCC(cc, v){
+  if(midiLearn === "vol"){ midiLearn = null; settings.midiVol = {cc:cc}; saveSettings(); syncMidiExtras(); return; }
+  if(settings.midiVol && settings.midiVol.cc === cc){
+    setKnob(v/127, false);
+    clearTimeout(midiVolTimer); midiVolTimer = setTimeout(function(){ settings.knob = knobPos; saveSettings(); }, 600);
+  }
+}
+if(MIDI_OK){
+  document.getElementById("miRow").hidden = false;
+  document.getElementById("miOn").onclick = function(){ midiStatus("Pidiendo permiso…"); midiStart(false); };
+  document.getElementById("miVel").onchange = function(e){ settings.midiVel = e.target.checked; saveSettings(); };
+  document.getElementById("miVolSet").onclick = function(){ midiLearn = midiLearn === "vol" ? null : "vol"; syncMidiExtras(); };
+  document.getElementById("miVolNone").onclick = function(){ settings.midiVol = null; saveSettings(); syncMidiExtras(); };
+}
+document.getElementById("edMidiSet").onclick = function(){ midiLearn = midiLearn === "pad" ? null : "pad"; syncMidiRow(); };
+document.getElementById("edMidiNone").onclick = function(){ midiLearn = null; cellFor(selected).midi = ""; markDirty(); syncMidiRow(); };
+
 /* Forma de onda resumida: 48 columnas de pico, calculadas una sola vez por sonido y dibujadas como SVG que escala con el pad */
 var waveCache = {};
 function wavePath(id, start, end, fade){
@@ -1477,7 +1593,7 @@ function cellFor(i){
 }
 function edMsg(t, ok){ var m = document.getElementById("edMsg"); m.hidden = !t; m.textContent = t || ""; m.className = ok ? "msg ok" : "msg"; }
 function openEditor(i){
-  kbAssign = false;
+  kbAssign = false; midiLearn = null;
   var prev = selected; selected = i; if(prev >= 0) paintPad(prev); paintPad(i);
   cellFor(i); edMsg("");
   var r = Math.floor(i/MAX), c = i % MAX;
@@ -1508,7 +1624,7 @@ function syncEditor(){
     ? (ngDb >= 0.05 ? "+" : ngDb <= -0.05 ? "−" : "") + Math.abs(ngDb).toFixed(1) + " dB" : "";
   document.getElementById("edHold").checked = cell.hold !== false;
   document.getElementById("edLoop").checked = !!cell.loop;
-  syncKeyRow();
+  syncKeyRow(); syncMidiRow();
   document.getElementById("edHold").disabled = !!cell.loop;
   document.getElementById("edPick").value = cell.sound || "";
   var buf = cell.sound ? buffers[cell.sound] : null;
@@ -2754,6 +2870,9 @@ openDB().then(function(){ return idb.get("meta", "settings"); }).then(function(s
     if(typeof s.fsSession === "string") settings.fsSession = s.fsSession;
     if(s.seSource === "freesound" || s.seSource === "myinstants") settings.seSource = s.seSource;
     if(typeof s.sink === "string") settings.sink = s.sink;
+    if(s.midiVel === true) settings.midiVel = true;
+    if(s.midiVol && typeof s.midiVol.cc === "number") settings.midiVol = s.midiVol;
+    if(s.midi === true){ settings.midi = true; midiStart(true); }
     if(SINK_OK){ applySink(); renderOuts(); }
     if(s.mono === true){ settings.mono = true; setMono(true); document.getElementById("prMono").checked = true; }
   }
