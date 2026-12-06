@@ -1309,7 +1309,8 @@ window.addEventListener("blur", function(){ for(var k in active) if(k.indexOf("k
    Por defecto, como en una MPC o una Akai MPD: la nota 36 (C1) es el pad de abajo a la izquierda y sube de izquierda a
    derecha y de abajo hacia arriba. En una grilla de 4×4 son las notas 36–51, el banco A de la MPD26. Cada pad puede
    aprender otra nota (cell.midi = {n}) o ninguna (cell.midi = ""). El canal se ignora. Safari (iPad) no tiene Web MIDI. */
-var MIDI_OK = typeof navigator.requestMIDIAccess === "function";
+/* Se revisa cada vez: apps para iPad como Web MIDI Browser agregan el MIDI a la página un momento después de cargarla */
+function midiOK(){ return typeof navigator.requestMIDIAccess === "function"; }
 var midiAcc = null, midiLearn = null, trigVel = 1, midiVolTimer = 0;
 var NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 function noteName(n){ return NOTE_NAMES[n % 12] + (Math.floor(n/12) - 2); }
@@ -1353,7 +1354,7 @@ function syncMidiExtras(){
   document.getElementById("miVolNone").hidden = !v;
 }
 function midiStart(quiet){
-  if(!MIDI_OK) return;
+  if(!midiOK()){ if(quiet) setTimeout(function(){ if(midiOK() && !midiAcc) midiStart(true); }, 1500); return; }
   navigator.requestMIDIAccess({sysex:false}).then(function(acc){
     midiAcc = acc; acc.onstatechange = midiBind; midiBind();
     if(!settings.midi){ settings.midi = true; saveSettings(); }
@@ -1396,8 +1397,9 @@ function midiCC(cc, v){
     clearTimeout(midiVolTimer); midiVolTimer = setTimeout(function(){ settings.knob = knobPos; saveSettings(); }, 600);
   }
 }
-if(MIDI_OK){
-  document.getElementById("miRow").hidden = false;
+function midiShowRow(){ if(midiOK()) document.getElementById("miRow").hidden = false; }
+midiShowRow(); setTimeout(midiShowRow, 1500);
+{
   document.getElementById("miOn").onclick = function(){ midiStatus("Pidiendo permiso…"); midiStart(false); };
   document.getElementById("miVel").onchange = function(e){ settings.midiVel = e.target.checked; saveSettings(); };
   document.getElementById("miVolSet").onclick = function(){ midiLearn = midiLearn === "vol" ? null : "vol"; syncMidiExtras(); };
@@ -2521,7 +2523,7 @@ function prMsg(t){ var m = document.getElementById("prMsg"); m.hidden = !t; m.te
 function openPresets(){
   document.getElementById("prName").value = state.name || "";
   prMsg(autosaveFail ? "No se pudo guardar en el iPad: puede que esté sin espacio." : "Los cambios se guardan solos en esta botonera.");
-  resetExport(); shareShow(); checkShareUpdate(); renderList(); openSheet("presets");
+  resetExport(); shareShow(); checkShareUpdate(); midiShowRow(); renderList(); openSheet("presets");
 }
 document.getElementById("presetsBtn").onclick = openPresets;
 /* Cambio rápido de botonera: el nombre abre un menú desplegable (como los de iOS) con todas las botoneras.

@@ -72,7 +72,7 @@ En Chrome, Edge u Opera de computadora, en **Presets → Controlador MIDI**, toc
 - En Presets se muestra cada nota que llega, para comprobar qué manda la controladora.
 - En Windows, un solo programa puede usar la controladora a la vez: cerrá Ableton, FL Studio u otros antes de abrir la Botonera.
 
-Safari, y por lo tanto el iPad, no tiene Web MIDI, así que esta opción no aparece ahí.
+Safari no tiene Web MIDI, y en el iPad todos los navegadores usan su motor, así que ahí la opción no aparece. Para usar una controladora en el iPad: abrí la Botonera dentro de la app gratuita **Web MIDI Browser** (iOS 9 o posterior), que les agrega MIDI a las páginas, y conectá la controladora con el adaptador de Lightning a USB para cámaras. Esa app guarda aparte de Safari y de la app instalada: pasá las botoneras con un código.
 
 ## Loop
 
